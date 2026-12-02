@@ -10,6 +10,7 @@
 #include <zephyr/device.h>
 #include <zephyr/drivers/i2s.h>
 #include <zephyr/logging/log.h>
+#include <initializer_list>
 #include <math.h>
 #include <stdint.h>
 #include <string.h>
@@ -262,7 +263,7 @@ void audio_dsp_thread(void *p1, void *p2, void *p3)
     cfg.word_size = kWordBits;
     cfg.channels = kChannels;
     cfg.format = I2S_FMT_DATA_FORMAT_I2S;
-    cfg.options = I2S_OPT_BIT_CLK_MASTER | I2S_OPT_FRAME_CLK_MASTER;
+    cfg.options = I2S_OPT_BIT_CLK_CONTROLLER | I2S_OPT_FRAME_CLK_CONTROLLER;
     cfg.frame_clk_freq = kSampleRate;
     cfg.mem_slab = &s_i2s_tx_slab;
     cfg.block_size = kBlockBytes;
