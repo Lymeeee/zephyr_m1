@@ -1,5 +1,7 @@
 build/
 build_*/
+fw/
+korgm1/
 .cache/
 *.bin
 *.elf
