@@ -1,0 +1,79 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: Build Zephyr M1 Firmware (ESP32-S3-N16R8)
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build-esp32s3:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout zephyr_m1
+        uses: actions/checkout@v4
+        with:
+          path: zephyr_m1
+
+      - name: Install host build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build gperf ccache dfu-util device-tree-compiler \
+            python3-venv python3-pip wget xz-utils
+
+      - name: Setup Zephyr workspace & ESP32-S3 SDK
+        run: |
+          python3 -m venv ~/zephyrproject/.venv
+          source ~/zephyrproject/.venv/bin/activate
+          pip install --upgrade pip west esptool
+          git clone --depth 1 https://github.com/zephyrproject-rtos/zephyr.git ~/zephyrproject/zephyr
+          west init -l ~/zephyrproject/zephyr
+          cd ~/zephyrproject
+          west update --narrow -o=--depth=1 hal_espressif picolibc mbedtls
+          pip install -r zephyr/scripts/requirements-base.txt
+          west zephyr-export
+          west sdk install -t xtensa-espressif_esp32s3_zephyr-elf
+
+      - name: Build Stage 1 (I2S 440Hz Sine Test)
+        run: |
+          source ~/zephyrproject/.venv/bin/activate
+          export ZEPHYR_BASE=~/zephyrproject/zephyr
+          west build -p always -b esp32s3_devkitc/esp32s3/procpu \
+            -d build_stage1 zephyr_m1 -- -DCONFIG_ZEPHYR_M1_STAGE=1
+
+      - name: Build Stage 2 (USB MIDI + MiniLab 3 UI + Poly Sine)
+        run: |
+          source ~/zephyrproject/.venv/bin/activate
+          export ZEPHYR_BASE=~/zephyrproject/zephyr
+          west build -p always -b esp32s3_devkitc/esp32s3/procpu \
+            -d build_stage2 zephyr_m1 -- -DCONFIG_ZEPHYR_M1_STAGE=2
+
+      - name: Build Stage 3 (Full Korg M1 Engine + Dual MFX + PSRAM Loader)
+        run: |
+          source ~/zephyrproject/.venv/bin/activate
+          export ZEPHYR_BASE=~/zephyrproject/zephyr
+          west build -p always -b esp32s3_devkitc/esp32s3/procpu \
+            -d build_stage3 zephyr_m1 -- -DCONFIG_ZEPHYR_M1_STAGE=3
+
+      - name: Package firmware artifacts
+        run: |
+          mkdir -p artifacts/stage1 artifacts/stage2 artifacts/stage3
+          for s in 1 2 3; do
+            cp build_stage${s}/zephyr/zephyr.bin artifacts/stage${s}/zephyr_m1_stage${s}.bin
+            cp build_stage${s}/zephyr/zephyr.elf artifacts/stage${s}/zephyr_m1_stage${s}.elf
+            cp build_stage${s}/zephyr/zephyr.dts artifacts/stage${s}/zephyr_m1_stage${s}.dts
+            if [ -f build_stage${s}/zephyr/runners.yaml ]; then
+              cp build_stage${s}/zephyr/runners.yaml artifacts/stage${s}/
+            fi
+          done
+          ls -lh artifacts/stage*/*
+
+      - name: Upload firmware binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: zephyr_m1-esp32s3-firmware
+          path: artifacts/
+          retention-days: 30
