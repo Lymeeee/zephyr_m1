@@ -484,9 +484,11 @@ int main(void)
         K_FP_REGS,
         K_NO_WAIT);
     k_thread_name_set(audio_tid, "audio_dsp");
+#if defined(CONFIG_SCHED_CPU_MASK)
     k_thread_cpu_pin(audio_tid, 1);
+#endif
 
-    // Launch USB Host MIDI + MiniLab 3 UI thread pinned to CPU 0
+    // Launch USB Host MIDI + MiniLab 3 UI thread
     if constexpr (CONFIG_ZEPHYR_M1_STAGE >= 2) {
         k_tid_t midi_tid = k_thread_create(
             &s_midi_thread,
@@ -498,7 +500,9 @@ int main(void)
             0,
             K_NO_WAIT);
         k_thread_name_set(midi_tid, "usb_midi_ui");
+#if defined(CONFIG_SCHED_CPU_MASK)
         k_thread_cpu_pin(midi_tid, 0);
+#endif
     }
 
     while (true) {
