@@ -35,6 +35,11 @@
 	};
 };
 
+/* Enable GDMA controller required by ESP32-S3 I2S0 */
+&dma {
+	status = "okay";
+};
+
 &i2s0 {
 	status = "okay";
 	pinctrl-0 = <&i2s0_default>;
