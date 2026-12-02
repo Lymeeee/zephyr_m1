@@ -36,31 +36,19 @@
 
 ---
 
-## 第二步：获取固件（推荐：直接用 GitHub Actions 云端编译，本地免装 Zephyr！）
+## 第二步：获取并刷写固件（推荐：直接用 GitHub Actions 云端产物，本地免装 Zephyr！）
 
-你**不需要**在本地安装好几个 G 的 Zephyr 编译链！本仓库已配置 GitHub Actions 自动编译 Stage 1 / Stage 2 / Stage 3 三个阶段的 ESP32-S3 固件，本地只需安装 `esptool` 即可刷写：
+你**不需要**在本地安装好几个 G 的 Zephyr 编译链！本仓库已配置 GitHub Actions 自动编译完整 ESP32-S3 固件 `zephyr_m1.bin`，本地只需安装 `esptool` 即可直接刷写（Zephyr Simple Boot 生成的是自带引导头的单文件镜像，直接烧录到 **`0x0`** 即可）：
 
 ```bash
 # 1. 本地仅需安装烧录工具 esptool
 pip3 install --user esptool
 
-# 2. 用 gh CLI 一键下载云端最新编译好的三个阶段 .bin 固件
+# 2. 用 gh CLI 一键下载云端最新编译好的固件
 gh run download --repo Lymeeee/zephyr_m1 -n zephyr_m1-esp32s3-firmware -D ./fw
-```
 
-### 方式 A：直接刷写云端编译好的 `.bin`（最省事）
-
-Zephyr ESP32-S3 Simple Boot 生成的是自带引导头的单文件镜像，直接烧录到 **`0x0`** 即可：
-
-```bash
-# 阶段 1：听 440Hz 纯正弦波，验证 PCM5102A 接线
-esptool.py --chip esp32s3 --port /dev/ttyACM0 --baud 921600 write_flash 0x0 ./fw/stage1/zephyr_m1_stage1.bin
-
-# 阶段 2：验证 MiniLab 3 USB Host MIDI + OLED 屏幕 + RGB 打击垫
-esptool.py --chip esp32s3 --port /dev/ttyACM0 --baud 921600 write_flash 0x0 ./fw/stage2/zephyr_m1_stage2.bin
-
-# 阶段 3：完整 Korg M1 16复音合成器 + 双路 MFX 效果器（未刷原厂ROM也能用内置DWGS波形立刻发声！）
-esptool.py --chip esp32s3 --port /dev/ttyACM0 --baud 921600 write_flash 0x0 ./fw/stage3/zephyr_m1_stage3.bin
+# 3. 直接烧录至 ESP32-S3-N16R8（未刷原厂ROM也能用内置DWGS波形立刻发声！）
+esptool.py --chip esp32s3 --port /dev/ttyACM0 --baud 921600 write_flash 0x0 ./fw/zephyr_m1.bin
 ```
 
 ---
