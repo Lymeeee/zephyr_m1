@@ -1,0 +1,86 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * Devicetree overlay for ESP32-S3-N16R8 (esp32s3_devkitc/esp32s3/procpu)
+ * - 16MB SPI Flash with dedicated 4MB read-only m1_wave_rom partition at 0x400000
+ * - 8MB Octal PSRAM enabled
+ * - I2S0 mapped to GPIO 5 (BCK), GPIO 6 (WS/LRCK), GPIO 7 (SD/DIN) for PCM5102A
+ *   (PCM5102A SCK tied to GND for internal PLL clock generation)
+ * - Native USB OTG Host on GPIO 19 (D-) / GPIO 20 (D+)
+ */
+
+#include <zephyr/dt-bindings/pinctrl/esp32s3-pinctrl.h>
+
+/ {
+	aliases {
+		i2s-audio = &i2s0;
+	};
+};
+
+/* 8MB Octal PSRAM (ESP32-S3-N16R8) */
+&psram0 {
+	size = <DT_SIZE_M(8)>;
+	status = "okay";
+};
+
+/* I2S0 Pinout for PCM5102A (avoids Octal PSRAM GPIO33-37 and USB GPIO19-20) */
+&pinctrl {
+	i2s0_default: i2s0_default {
+		group1 {
+			pinmux = <I2S0_O_BCK_GPIO5>,
+				 <I2S0_O_WS_GPIO6>,
+				 <I2S0_O_SD_GPIO7>;
+			output-enable;
+		};
+	};
+};
+
+&i2s0 {
+	status = "okay";
+	pinctrl-0 = <&i2s0_default>;
+	pinctrl-names = "default";
+};
+
+/* 16MB Flash Partition Table */
+&flash0 {
+	reg = <0x0 DT_SIZE_M(16)>;
+
+	partitions {
+		compatible = "fixed-partitions";
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		boot_partition: partition@0 {
+			label = "mcuboot";
+			reg = <0x00000000 DT_SIZE_K(64)>;
+		};
+
+		slot0_partition: partition@10000 {
+			label = "image-0";
+			reg = <0x00010000 0x001F0000>;
+		};
+
+		slot1_partition: partition@200000 {
+			label = "image-1";
+			reg = <0x00200000 0x001F0000>;
+		};
+
+		scratch_partition: partition@3f0000 {
+			label = "image-scratch";
+			reg = <0x003F0000 DT_SIZE_K(64)>;
+		};
+
+		/* Dedicated 4MB Korg M1 PCM Wave ROM partition (flashed once independently) */
+		m1_wave_rom: partition@400000 {
+			label = "m1_wave_rom";
+			reg = <0x00400000 0x00400000>;
+			read-only;
+		};
+
+		/* Dedicated 1MB User Patch / Program Storage partition */
+		storage_partition: partition@800000 {
+			label = "storage";
+			reg = <0x00800000 0x00100000>;
+		};
+	};
+};

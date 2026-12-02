@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+mainmenu "Zephyr Korg M1 Synthesizer Configuration"
+
+menu "Zephyr M1 Application"
+
+config ZEPHYR_M1_STAGE
+	int "Build stage (1=I2S 440Hz test, 2=USB MIDI+UI simple tone, 3=Full M1 engine)"
+	range 1 3
+	default 3
+	help
+	  Selects the bring-up stage:
+	  1: Core 1 I2S DMA 440Hz sine wave test tone to PCM5102A.
+	  2: Core 0 USB Host MIDI + MiniLab 3 OLED/RGB pads + Core 1 simple poly synth.
+	  3: Full Korg M1 dual-OSC/VDF/VDA/EG/MFX engine + 4MB Flash->PSRAM wave ROM.
+
+config ZEPHYR_M1_SAMPLE_RATE
+	int "I2S Audio Sample Rate (Hz)"
+	default 32000
+	help
+	  Audio sample rate for I2S DMA output.
+	  Native Korg M1 rate is 31250 Hz; 32000 Hz and 44100 Hz are standard PCM5102A rates.
+
+config ZEPHYR_M1_MAX_VOICES
+	int "Maximum polyphony (voices)"
+	range 1 16
+	default 16
+	help
+	  Maximum simultaneous M1 voices rendered on CPU 1 (up to 16).
+
+endmenu
+
+source "Kconfig.zephyr"

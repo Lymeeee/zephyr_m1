@@ -1,0 +1,13 @@
+build/
+build_*/
+.cache/
+*.bin
+*.elf
+*.hex
+*.map
+*.syx
+*.pcm
+.vscode/
+.DS_Store
+__pycache__/
+*.pyc
