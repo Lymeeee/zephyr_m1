@@ -13,6 +13,8 @@ target_include_directories(app PRIVATE
 
 target_sources(app PRIVATE
     src/main.cpp
+    src/midi_usb/usb_midi_host.cpp
+    src/midi_usb/minilab3_ui.cpp
 )
 
 # Real-time DSP optimization flags for Xtensa LX7 (ESP32-S3)
