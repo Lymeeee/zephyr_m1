@@ -16,6 +16,7 @@ target_sources(app PRIVATE
     src/audio_engine/m1_synth.cpp
     src/audio_engine/m1_effects.cpp
     src/audio_engine/m1_rom_loader.cpp
+    src/midi_usb/usb_midi_zephyr_c.c
     src/midi_usb/usb_midi_host.cpp
     src/midi_usb/minilab3_ui.cpp
 )
