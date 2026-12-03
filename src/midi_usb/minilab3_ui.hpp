@@ -136,7 +136,8 @@ private:
     // Cached local UI values (0..99) for smooth relative encoder increments & OLED bars
     int16_t param_val_[static_cast<size_t>(M1QuickParam::Count)]{};
 
-    // OLED dirty state + 40 ms throttle
+    // OLED & LED dirty state + 40 ms throttle
+    bool        leds_dirty_     = false;
     bool        screen_dirty_   = false;
     int64_t     last_screen_ms_ = 0;
     ScreenStyle screen_style_   = ScreenStyle::TwoLineText;

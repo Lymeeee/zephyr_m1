@@ -4,6 +4,7 @@
 
 #include "minilab3_ui.hpp"
 
+#include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <stdio.h>
 #include <string.h>
@@ -101,7 +102,9 @@ void MiniLab3Ui::on_connected()
 {
     LOG_INF("Initializing Arturia MiniLab 3 DAW mode, RGB pads, and OLED");
     send_daw_handshake();
+    k_msleep(150);
     refresh_pad_leds();
+    k_msleep(20);
     request_screen_text("KORG M1 ZEPHYR", prog_name_);
     // Force immediate splash flush on connect
     last_screen_ms_ = 0;
@@ -198,7 +201,14 @@ void MiniLab3Ui::request_screen_scroll(const char *line1, const char *line2,
 
 void MiniLab3Ui::tick(int64_t now_ms)
 {
-    if (!screen_dirty_ || host_ == nullptr || !host_->is_connected()) {
+    if (host_ == nullptr || !host_->is_connected()) {
+        return;
+    }
+    if (leds_dirty_) {
+        leds_dirty_ = false;
+        refresh_pad_leds();
+    }
+    if (!screen_dirty_) {
         return;
     }
     if ((now_ms - last_screen_ms_) < kScreenThrottleMs) {
@@ -301,12 +311,15 @@ void MiniLab3Ui::on_midi_message(uint8_t status, uint8_t d1, uint8_t d2)
     // Pads 1..8 on Channel 10 (Note 36..43)
     if ((type == 0x90 || type == 0x80) && ch == kPadChannel &&
         d1 >= kPadNoteBase && d1 < (kPadNoteBase + 8)) {
+        const int pad_idx = static_cast<int>(d1 - kPadNoteBase);
         if (type == 0x90 && d2 > 0) {
-            const int pad_idx = static_cast<int>(d1 - kPadNoteBase);
             if (shift_held_) {
                 handle_pad_press(pad_idx);
                 return;
             }
+        } else {
+            // Restore custom RGB color after pad release (MiniLab 3 flashes white on press)
+            leds_dirty_ = true;
         }
         // When Shift is not held, forward pad hits as normal MIDI notes (e.g. for M1 Drums)
     }
@@ -359,10 +372,12 @@ void MiniLab3Ui::on_midi_message(uint8_t status, uint8_t d1, uint8_t d2)
         return;
     }
 
+    LOG_INF("MIDI CC ch=%u cc=%u val=%u", ch + 1u, d1, d2);
+
     // Control Change handling
     if (d1 == kCcShift) {
         shift_held_ = (d2 >= 64);
-        refresh_pad_leds();
+        leds_dirty_ = true;
         return;
     }
     if (d1 == kCcMainEnc) {
@@ -422,7 +437,7 @@ void MiniLab3Ui::handle_pad_press(int pad_idx)
         layer_ = UiLayer::Performance;
     }
 
-    refresh_pad_leds();
+    leds_dirty_ = true;
 
     if (layer_ == UiLayer::Performance) {
         request_screen_text(kLayerTitles[0], prog_name_);
@@ -524,6 +539,8 @@ void MiniLab3Ui::handle_main_encoder(int8_t delta)
     ev.data1 = prog_index_;
     push_event(ev);
 
+    LOG_INF("Program -> %02u", static_cast<unsigned>(prog_index_));
+
     char sub[24];
     snprintf(sub, sizeof(sub), "Program %02u", static_cast<unsigned>(prog_index_));
     request_screen_scroll("KORG M1 PROG", sub, prog_index_, 100);
@@ -541,14 +558,14 @@ void MiniLab3Ui::handle_main_click()
         snprintf(sub, sizeof(sub), "Saved -> %02u!", static_cast<unsigned>(save_slot_));
         request_screen_text("SAVE COMPLETE", sub);
         layer_ = UiLayer::Performance;
-        refresh_pad_leds();
+        leds_dirty_ = true;
         return;
     }
 
     // Pressing main encoder in Edit layers returns to Performance layer
     if (layer_ != UiLayer::Performance) {
         layer_ = UiLayer::Performance;
-        refresh_pad_leds();
+        leds_dirty_ = true;
         request_screen_text("M1 PERFORM", prog_name_);
     }
 }

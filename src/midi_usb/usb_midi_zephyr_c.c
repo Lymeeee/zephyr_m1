@@ -34,6 +34,7 @@ static bool g_bulk_in_pending = false;
 
 /* Deferred connection state notification delivered on usb_midi_ui thread */
 static volatile int8_t g_pending_conn_state = 0; /* 0=none, 1=connected, -1=disconnected */
+K_SEM_DEFINE(g_bulk_out_sem, 1, 1);
 
 static int bulk_in_cb(struct usb_device *const udev, struct uhc_transfer *const xfer)
 {
@@ -60,10 +61,14 @@ static int bulk_in_cb(struct usb_device *const udev, struct uhc_transfer *const 
 static int bulk_out_cb(struct usb_device *const udev, struct uhc_transfer *const xfer)
 {
     ARG_UNUSED(udev);
+    if (xfer->err != 0) {
+        LOG_WRN("USB MIDI Bulk OUT err=%d", xfer->err);
+    }
     if (xfer->buf != NULL) {
         uhc_xfer_buf_free(uhs_ctx.dev, xfer->buf);
     }
     uhc_xfer_free(uhs_ctx.dev, xfer);
+    k_sem_give(&g_bulk_out_sem);
     return 0;
 }
 
@@ -249,26 +254,37 @@ int usb_midi_c_bulk_out(const uint8_t *data, size_t len)
     if (g_active_udev == NULL || g_active_ep_out == 0 || data == NULL || len == 0) {
         return -ENODEV;
     }
+    if (k_sem_take(&g_bulk_out_sem, K_MSEC(100)) != 0) {
+        LOG_WRN("USB MIDI Bulk OUT timeout waiting for previous transfer");
+        return -EBUSY;
+    }
     struct uhc_transfer *xfer = uhc_xfer_alloc(uhs_ctx.dev, g_active_ep_out,
                                                g_active_udev, (void *)bulk_out_cb, NULL);
     if (xfer == NULL) {
+        k_sem_give(&g_bulk_out_sem);
+        LOG_WRN("USB MIDI Bulk OUT xfer alloc failed");
         return -ENOMEM;
     }
     struct net_buf *buf = uhc_xfer_buf_alloc(uhs_ctx.dev, len);
     if (buf == NULL) {
         uhc_xfer_free(uhs_ctx.dev, xfer);
+        k_sem_give(&g_bulk_out_sem);
+        LOG_WRN("USB MIDI Bulk OUT buf alloc failed");
         return -ENOMEM;
     }
     net_buf_add_mem(buf, data, len);
     if (uhc_xfer_buf_add(uhs_ctx.dev, xfer, buf) != 0) {
         uhc_xfer_buf_free(uhs_ctx.dev, buf);
         uhc_xfer_free(uhs_ctx.dev, xfer);
+        k_sem_give(&g_bulk_out_sem);
         return -EINVAL;
     }
     int ret = uhc_ep_enqueue(uhs_ctx.dev, xfer);
     if (ret != 0) {
         uhc_xfer_buf_free(uhs_ctx.dev, buf);
         uhc_xfer_free(uhs_ctx.dev, xfer);
+        k_sem_give(&g_bulk_out_sem);
+        LOG_WRN("USB MIDI Bulk OUT enqueue failed: %d", ret);
     }
     return ret;
 #else
