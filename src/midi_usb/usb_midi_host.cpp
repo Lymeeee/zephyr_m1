@@ -25,6 +25,14 @@ void rx_pkt_trampoline(const uint8_t pkt[4])
     }
 }
 
+void conn_state_trampoline(bool connected, uint16_t vid, uint16_t pid,
+                           uint8_t ep_in, uint8_t ep_out)
+{
+    if (g_host_instance != nullptr) {
+        g_host_instance->on_device_state(connected, vid, pid, ep_in, ep_out);
+    }
+}
+
 uint8_t status_to_cin(uint8_t status) noexcept
 {
     return (status >> 4) & 0x0Fu;
@@ -43,7 +51,7 @@ int UsbMidiHost::init(MidiMsgCallback msg_cb,
     user_     = user_data;
     g_host_instance = this;
 
-    return usb_midi_c_init(rx_pkt_trampoline);
+    return usb_midi_c_init(rx_pkt_trampoline, conn_state_trampoline);
 }
 
 void UsbMidiHost::on_device_state(bool connected, uint16_t vid, uint16_t pid,
@@ -193,6 +201,13 @@ void UsbMidiHost::handle_usb_midi_packet(const uint8_t pkt[4])
 
     case 0x08:
     case 0x09:
+        LOG_INF("MIDI %s ch=%u note=%u vel=%u",
+                (cin == 0x09 && pkt[3] > 0) ? "NoteOn" : "NoteOff",
+                (pkt[1] & 0x0Fu) + 1u, pkt[2], pkt[3]);
+        if (msg_cb_ != nullptr) {
+            msg_cb_(pkt[1], pkt[2], pkt[3], user_);
+        }
+        break;
     case 0x0A:
     case 0x0B:
     case 0x0C:
