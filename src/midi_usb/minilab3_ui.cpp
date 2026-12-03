@@ -115,13 +115,21 @@ void MiniLab3Ui::send_daw_handshake()
     if (host_ == nullptr) {
         return;
     }
-    // Arturia MiniLab 3 DAW Mode Init SysEx:
+    // 1. Arturia MiniLab 3 DAW Mode Init SysEx:
     // F0 00 20 6B 7F 42 02 02 40 6A 21 F7
-    static constexpr uint8_t kInitSysex[] = {
+    static constexpr uint8_t kDawInitSysex[] = {
         0xF0, 0x00, 0x20, 0x6B, 0x7F, 0x42,
         0x02, 0x02, 0x40, 0x6A, 0x21, 0xF7
     };
-    host_->send_sysex(kInitSysex, sizeof(kInitSysex));
+    host_->send_sysex(kDawInitSysex, sizeof(kDawInitSysex));
+
+    // 2. Arturia Mode Display Connect SysEx:
+    // F0 00 20 6B 7F 42 04 01 60 01 00 02 00 F7
+    static constexpr uint8_t kArturiaInitSysex[] = {
+        0xF0, 0x00, 0x20, 0x6B, 0x7F, 0x42,
+        0x04, 0x01, 0x60, 0x01, 0x00, 0x02, 0x00, 0xF7
+    };
+    host_->send_sysex(kArturiaInitSysex, sizeof(kArturiaInitSysex));
 }
 
 void MiniLab3Ui::set_button_rgb(uint8_t button_id, Rgb7 color)
@@ -221,73 +229,72 @@ void MiniLab3Ui::tick(int64_t now_ms)
 
 void MiniLab3Ui::flush_screen()
 {
-    uint8_t buf[96];
-    size_t idx = 0;
+    auto send_for_target = [&](uint8_t target_mem) {
+        uint8_t buf[96];
+        size_t idx = 0;
 
-    // Header: F0 00 20 6B 7F 42 04 02 60
-    static constexpr uint8_t kDispHdr[] = {
-        0xF0, 0x00, 0x20, 0x6B, 0x7F, 0x42, 0x04, 0x02, 0x60
+        // Header: F0 00 20 6B 7F 42 04 <target_mem: 01=Arturia, 02=DAW> 60
+        const uint8_t hdr[] = {
+            0xF0, 0x00, 0x20, 0x6B, 0x7F, 0x42, 0x04, target_mem, 0x60
+        };
+        memcpy(buf, hdr, sizeof(hdr));
+        idx += sizeof(hdr);
+
+        switch (screen_style_) {
+        case ScreenStyle::TwoLineText:
+            // Official MiniLab 3 Two-Line Screen: 1F 02 01 00
+            buf[idx++] = 0x1F;
+            buf[idx++] = 0x02;
+            buf[idx++] = 0x01;
+            buf[idx++] = 0x00;
+            break;
+
+        case ScreenStyle::KnobProgress:
+        case ScreenStyle::FaderProgress:
+        case ScreenStyle::PadProgress: {
+            // Info display: 1F <CC> 01 <VV> 00 00
+            const uint8_t cc = (screen_style_ == ScreenStyle::KnobProgress) ? 0x03 :
+                               (screen_style_ == ScreenStyle::FaderProgress) ? 0x04 : 0x05;
+            buf[idx++] = 0x1F;
+            buf[idx++] = cc;
+            buf[idx++] = 0x01;
+            buf[idx++] = screen_val_ & 0x7F;
+            buf[idx++] = 0x00;
+            buf[idx++] = 0x00;
+            break;
+        }
+
+        case ScreenStyle::ScrollList:
+            // Two-Line Screen for reliable display across both Arturia & DAW modes
+            buf[idx++] = 0x1F;
+            buf[idx++] = 0x02;
+            buf[idx++] = 0x01;
+            buf[idx++] = 0x00;
+            break;
+        }
+
+        // Line 1: 01 <ASCII...> 00
+        buf[idx++] = 0x01;
+        for (const char *p = line1_; *p != '\0' && idx < sizeof(buf) - 24; ++p) {
+            buf[idx++] = static_cast<uint8_t>(*p) & 0x7F;
+        }
+        buf[idx++] = 0x00;
+
+        // Line 2: 02 <ASCII...> 00
+        buf[idx++] = 0x02;
+        for (const char *p = line2_; *p != '\0' && idx < sizeof(buf) - 2; ++p) {
+            buf[idx++] = static_cast<uint8_t>(*p) & 0x7F;
+        }
+        buf[idx++] = 0x00;
+
+        buf[idx++] = 0xF7;
+
+        host_->send_sysex(buf, idx);
     };
-    memcpy(buf, kDispHdr, sizeof(kDispHdr));
-    idx += sizeof(kDispHdr);
 
-    switch (screen_style_) {
-    case ScreenStyle::TwoLineText:
-        // Centered 2-line text with no pictograms: 1F 07 01 00 00 01 00
-        buf[idx++] = 0x1F;
-        buf[idx++] = 0x07;
-        buf[idx++] = 0x01;
-        buf[idx++] = 0x00;
-        buf[idx++] = 0x00;
-        buf[idx++] = 0x01;
-        buf[idx++] = 0x00;
-        break;
-
-    case ScreenStyle::KnobProgress:
-    case ScreenStyle::FaderProgress:
-    case ScreenStyle::PadProgress: {
-        // Info display: 1F <CC> <AH=00> <VV> 00 00
-        const uint8_t cc = (screen_style_ == ScreenStyle::KnobProgress) ? 0x03 :
-                           (screen_style_ == ScreenStyle::FaderProgress) ? 0x04 : 0x05;
-        buf[idx++] = 0x1F;
-        buf[idx++] = cc;
-        buf[idx++] = 0x00; // Do not autohide
-        buf[idx++] = screen_val_ & 0x7F;
-        buf[idx++] = 0x00;
-        buf[idx++] = 0x00;
-        break;
-    }
-
-    case ScreenStyle::ScrollList:
-        // Scrolling display: 1F 06 <AH=00> <PO> 00 <LE> 00 00
-        buf[idx++] = 0x1F;
-        buf[idx++] = 0x06;
-        buf[idx++] = 0x00;
-        buf[idx++] = screen_val_ & 0x7F;
-        buf[idx++] = 0x00;
-        buf[idx++] = screen_len_ & 0x7F;
-        buf[idx++] = 0x00;
-        buf[idx++] = 0x00;
-        break;
-    }
-
-    // Line 1: 01 <ASCII...> 00
-    buf[idx++] = 0x01;
-    for (const char *p = line1_; *p != '\0' && idx < sizeof(buf) - 24; ++p) {
-        buf[idx++] = static_cast<uint8_t>(*p) & 0x7F;
-    }
-    buf[idx++] = 0x00;
-
-    // Line 2: 02 <ASCII...> 00
-    buf[idx++] = 0x02;
-    for (const char *p = line2_; *p != '\0' && idx < sizeof(buf) - 2; ++p) {
-        buf[idx++] = static_cast<uint8_t>(*p) & 0x7F;
-    }
-    buf[idx++] = 0x00;
-
-    buf[idx++] = 0xF7;
-
-    host_->send_sysex(buf, idx);
+    // Update both Arturia (0x01) and DAW (0x02) screen targets so OLED always shows custom text
+    send_for_target(0x01);
+    send_for_target(0x02);
 }
 
 int8_t MiniLab3Ui::decode_relative_cc(uint8_t cc_val) noexcept
@@ -380,19 +387,19 @@ void MiniLab3Ui::on_midi_message(uint8_t status, uint8_t d1, uint8_t d2)
         leds_dirty_ = true;
         return;
     }
-    if (d1 == kCcMainEnc) {
-        const int8_t delta = decode_relative_cc(d2);
-        if (delta != 0) {
-            handle_main_encoder(delta);
+    if (d1 == kCcMainEnc || d1 == kCcArturiaMainEnc) {
+        const int8_t raw_delta = decode_relative_cc(d2);
+        if (raw_delta != 0) {
+            handle_main_encoder(raw_delta > 0 ? 1 : -1);
         }
         return;
     }
-    if (d1 == kCcMainClick && d2 >= 64) {
+    if ((d1 == kCcMainClick || d1 == kCcArturiaMainClick) && d2 >= 64) {
         handle_main_click();
         return;
     }
 
-    // Check 8 endless encoders
+    // Check 8 endless encoders (DAW mode relative)
     for (int i = 0; i < 8; ++i) {
         if (d1 == kCcEncoders[i]) {
             const int8_t delta = decode_relative_cc(d2);
@@ -403,9 +410,22 @@ void MiniLab3Ui::on_midi_message(uint8_t status, uint8_t d1, uint8_t d2)
         }
     }
 
-    // Check 4 faders
+    // Check 8 encoders in Arturia mode (absolute 0..127 -> mapped to 0..99)
+    for (int i = 0; i < 8; ++i) {
+        if (d1 == kCcArturiaEncoders[i]) {
+            const int16_t target = static_cast<int16_t>((static_cast<int>(d2) * 99) / 127);
+            const auto pid = static_cast<M1QuickParam>(i);
+            const int8_t delta = static_cast<int8_t>(target - param_val_[static_cast<size_t>(pid)]);
+            if (delta != 0) {
+                handle_encoder(i, delta);
+            }
+            return;
+        }
+    }
+
+    // Check 4 faders (DAW mode or Arturia mode)
     for (int i = 0; i < 4; ++i) {
-        if (d1 == kCcFaders[i]) {
+        if (d1 == kCcFaders[i] || d1 == kCcArturiaFaders[i]) {
             handle_fader(i, d2);
             return;
         }

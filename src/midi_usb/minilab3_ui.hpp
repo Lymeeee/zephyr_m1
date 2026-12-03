@@ -66,14 +66,18 @@ struct Rgb7 {
 
 class MiniLab3Ui {
 public:
-    // Arturia MiniLab 3 DAW-mode CC / Note mappings
-    static constexpr uint8_t kCcEncoders[8] = {86, 87, 89, 90, 110, 111, 116, 117};
-    static constexpr uint8_t kCcFaders[4]   = {14, 15, 30, 31};
-    static constexpr uint8_t kCcMainEnc     = 28;
-    static constexpr uint8_t kCcMainClick   = 118;
-    static constexpr uint8_t kCcShift       = 27;
-    static constexpr uint8_t kPadNoteBase   = 36; // Pads 1..8 = notes 36..43 on Ch 10 (0x99)
-    static constexpr uint8_t kPadChannel    = 9;  // 0-indexed channel 10
+    // Arturia MiniLab 3 DAW-mode & Arturia-mode CC / Note mappings
+    static constexpr uint8_t kCcEncoders[8]        = {86, 87, 89, 90, 110, 111, 116, 117};
+    static constexpr uint8_t kCcArturiaEncoders[8] = {74, 71, 76, 77, 93, 18, 19, 16};
+    static constexpr uint8_t kCcFaders[4]          = {14, 15, 30, 31};
+    static constexpr uint8_t kCcArturiaFaders[4]   = {82, 83, 85, 17};
+    static constexpr uint8_t kCcMainEnc            = 28;
+    static constexpr uint8_t kCcArturiaMainEnc     = 114;
+    static constexpr uint8_t kCcMainClick          = 118;
+    static constexpr uint8_t kCcArturiaMainClick   = 115;
+    static constexpr uint8_t kCcShift              = 27;
+    static constexpr uint8_t kPadNoteBase          = 36; // Pads 1..8 = notes 36..43 on Ch 10 (0x99)
+    static constexpr uint8_t kPadChannel           = 9;  // 0-indexed channel 10
 
     // MiniLab 3 SysEx LED button IDs (0..3 control buttons, 4..11 Pads 1..8)
     static constexpr uint8_t kLedShift   = 0x00;
