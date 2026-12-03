@@ -94,5 +94,12 @@
 			label = "storage";
 			reg = <0x00800000 0x00100000>;
 		};
+
+		/* Dedicated 256KB Korg M1 OS/Coef/Preload Binary Tables partition (flashed once locally) */
+		m1_tables: partition@900000 {
+			label = "m1_tables";
+			reg = <0x00900000 0x00040000>;
+			read-only;
+		};
 	};
 };

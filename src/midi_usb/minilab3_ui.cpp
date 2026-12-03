@@ -105,6 +105,12 @@ void MiniLab3Ui::on_connected()
     k_msleep(150);
     refresh_pad_leds();
     k_msleep(20);
+    if (prog_bank_ != nullptr) {
+        char nm[11]{};
+        memcpy(nm, prog_bank_ + (static_cast<size_t>(prog_index_ % 100) * 143u), 10);
+        snprintf(prog_name_, sizeof(prog_name_), "%02u %.10s",
+                 static_cast<unsigned>(prog_index_), nm);
+    }
     request_screen_text("KORG M1 ZEPHYR", prog_name_);
     // Force immediate splash flush on connect
     last_screen_ms_ = 0;
@@ -561,9 +567,16 @@ void MiniLab3Ui::handle_main_encoder(int8_t delta)
 
     LOG_INF("Program -> %02u", static_cast<unsigned>(prog_index_));
 
-    char sub[24];
-    snprintf(sub, sizeof(sub), "Program %02u", static_cast<unsigned>(prog_index_));
-    request_screen_scroll("KORG M1 PROG", sub, prog_index_, 100);
+    if (prog_bank_ != nullptr) {
+        char nm[11]{};
+        memcpy(nm, prog_bank_ + (static_cast<size_t>(prog_index_ % 100) * 143u), 10);
+        snprintf(prog_name_, sizeof(prog_name_), "%02u %.10s",
+                 static_cast<unsigned>(prog_index_), nm);
+    } else {
+        snprintf(prog_name_, sizeof(prog_name_), "Program %02u",
+                 static_cast<unsigned>(prog_index_));
+    }
+    request_screen_scroll("KORG M1 PROG", prog_name_, prog_index_, 100);
 }
 
 void MiniLab3Ui::handle_main_click()

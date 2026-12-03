@@ -101,6 +101,7 @@ public:
     void tick(int64_t now_ms);
 
     // Update current program name shown on OLED
+    void set_program_bank(const uint8_t *prog_bank) noexcept { prog_bank_ = prog_bank; }
     void set_program_info(uint8_t prog_idx, const char *prog_name);
 
     // Queue a custom OLED screen update (throttled to >= 40ms)
@@ -130,6 +131,7 @@ private:
 
     UsbMidiHost *host_ = nullptr;
     LockFreeSpscRingBuf<SynthEvent, 256> *queue_ = nullptr;
+    const uint8_t *prog_bank_ = nullptr;
 
     UiLayer layer_      = UiLayer::Performance;
     bool    shift_held_ = false;

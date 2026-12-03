@@ -38,7 +38,7 @@ struct M1TableBlock {
     int8_t         scale_pure[12];
     m1::FxTables   fx_tables;
     m1::Multisound multisounds[100];
-    m1::Split      splits[100];
+    m1::Split      splits[512];
     m1::DrumSound  drums[45];
     uint8_t        programs[m1::kPrograms * m1::kProgLen];
     uint8_t        combis[m1::kCombis * m1::kCombiLen];
@@ -55,6 +55,7 @@ public:
 
     const m1::RomTables &tables() const noexcept { return rom_; }
     bool has_flash_rom() const noexcept { return has_flash_rom_; }
+    bool has_flash_tables() const noexcept { return has_flash_tables_; }
 
     uint8_t *program_bank() noexcept { return tbl_ ? tbl_->programs : nullptr; }
     const uint8_t *program(uint8_t index) const noexcept
@@ -65,14 +66,16 @@ public:
     static bool decode_sysex_program(const uint8_t *sysex, size_t len, uint8_t out_prog143[143]);
 
 private:
+    bool load_flash_tables();
     void init_math_tables();
     void init_fx_tables();
     void init_fallback_waveforms();
     void init_default_programs();
 
-    int16_t      *pcm_psram_     = nullptr;
-    M1TableBlock *tbl_           = nullptr;
-    bool          has_flash_rom_ = false;
+    int16_t      *pcm_psram_        = nullptr;
+    M1TableBlock *tbl_              = nullptr;
+    bool          has_flash_rom_    = false;
+    bool          has_flash_tables_ = false;
     m1::RomTables rom_{};
 };
 

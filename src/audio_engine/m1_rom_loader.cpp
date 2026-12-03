@@ -101,10 +101,16 @@ bool M1RomLoader::load()
         }
     }
 
-    init_math_tables();
-    init_fx_tables();
-    init_fallback_waveforms();
-    init_default_programs();
+    has_flash_tables_ = load_flash_tables();
+    if (!has_flash_tables_) {
+        init_math_tables();
+        init_fx_tables();
+        init_fallback_waveforms();
+        init_default_programs();
+    } else if (!has_flash_rom_) {
+        // Tables loaded, but wave ROM is blank: generate fallback PCM waves
+        init_fallback_waveforms();
+    }
 
     rom_.pcm        = pcm_psram_;
     rom_.pcmWords   = has_flash_rom_ ? static_cast<uint32_t>(kWaveRomWords) : 4096u;
@@ -136,6 +142,268 @@ bool M1RomLoader::load()
     rom_.global     = tbl_->global;
     rom_.scale      = tbl_->scale_pure;
 
+    return true;
+}
+
+namespace {
+
+uint32_t calc_crc32(const uint8_t *data, size_t len)
+{
+    uint32_t crc = 0xFFFFFFFFu;
+    for (size_t i = 0; i < len; ++i) {
+        crc ^= data[i];
+        for (int b = 0; b < 8; ++b) {
+            crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
+        }
+    }
+    return ~crc;
+}
+
+struct BinReader {
+    const uint8_t *buf;
+    size_t len;
+    size_t pos;
+    bool ok;
+
+    bool read_bytes(void *dst, size_t n)
+    {
+        if (!ok || pos + n > len) {
+            ok = false;
+            return false;
+        }
+        memcpy(dst, buf + pos, n);
+        pos += n;
+        return true;
+    }
+
+    uint8_t  u8()  { uint8_t v = 0;  read_bytes(&v, 1); return v; }
+    int8_t   i8()  { int8_t v = 0;   read_bytes(&v, 1); return v; }
+    uint16_t u16() { uint16_t v = 0; read_bytes(&v, 2); return v; }
+    int16_t  i16() { int16_t v = 0;  read_bytes(&v, 2); return v; }
+    uint32_t u32() { uint32_t v = 0; read_bytes(&v, 4); return v; }
+    float    f32() { float v = 0.0f; read_bytes(&v, 4); return v; }
+};
+
+} // namespace
+
+bool M1RomLoader::load_flash_tables()
+{
+    const struct flash_area *fa = nullptr;
+    int ret = flash_area_open(FIXED_PARTITION_ID(m1_tables), &fa);
+    if (ret != 0 || fa == nullptr) {
+        LOG_WRN("Flash partition 'm1_tables' not available (%d); using built-in tables", ret);
+        return false;
+    }
+
+    uint8_t hdr[16]{};
+    ret = flash_area_read(fa, 0, hdr, sizeof(hdr));
+    if (ret != 0 || memcmp(hdr, "M1TB", 4) != 0) {
+        flash_area_close(fa);
+        LOG_WRN("Flash partition 'm1_tables' is blank or missing M1TB header; using built-in tables");
+        return false;
+    }
+
+    uint32_t version = 0, payload_len = 0, expected_crc = 0;
+    memcpy(&version, hdr + 4, 4);
+    memcpy(&payload_len, hdr + 8, 4);
+    memcpy(&expected_crc, hdr + 12, 4);
+
+    if (version != 1u || payload_len == 0u || payload_len + 16u > fa->fa_size) {
+        flash_area_close(fa);
+        LOG_ERR("Invalid m1_tables header (ver=%u len=%u)", version, payload_len);
+        return false;
+    }
+
+    uint8_t *raw = static_cast<uint8_t *>(
+        shared_multi_heap_aligned_alloc(SMH_REG_ATTR_EXTERNAL, 32, payload_len));
+    if (raw == nullptr) {
+        flash_area_close(fa);
+        LOG_ERR("PSRAM temp alloc failed for m1_tables (%u bytes)", payload_len);
+        return false;
+    }
+
+    constexpr size_t kChunk = 4096;
+    for (size_t off = 0; off < payload_len; off += kChunk) {
+        const size_t n = (payload_len - off < kChunk) ? (payload_len - off) : kChunk;
+        ret = flash_area_read(fa, 16u + off, raw + off, n);
+        if (ret != 0) {
+            LOG_ERR("flash_area_read m1_tables failed at 0x%x (%d)", static_cast<unsigned>(off), ret);
+            shared_multi_heap_free(raw);
+            flash_area_close(fa);
+            return false;
+        }
+    }
+    flash_area_close(fa);
+
+    const uint32_t actual_crc = calc_crc32(raw, payload_len);
+    if (actual_crc != expected_crc) {
+        LOG_ERR("m1_tables CRC32 mismatch (got 0x%08X, expected 0x%08X)", actual_crc, expected_crc);
+        shared_multi_heap_free(raw);
+        return false;
+    }
+
+    BinReader r{raw, payload_len, 0, true};
+    r.read_bytes(tbl_->kernel, sizeof(tbl_->kernel));
+    r.read_bytes(tbl_->vdf1k, sizeof(tbl_->vdf1k));
+    r.read_bytes(tbl_->vdf2k, sizeof(tbl_->vdf2k));
+    r.read_bytes(tbl_->vdf1t0, sizeof(tbl_->vdf1t0));
+    r.read_bytes(tbl_->vdf2t0, sizeof(tbl_->vdf2t0));
+
+    r.read_bytes(tbl_->eg_rise, sizeof(tbl_->eg_rise));
+    r.read_bytes(tbl_->eg_fall, sizeof(tbl_->eg_fall));
+    r.read_bytes(tbl_->vel_curve, sizeof(tbl_->vel_curve));
+    r.read_bytes(tbl_->mg_freq, sizeof(tbl_->mg_freq));
+    r.read_bytes(tbl_->mg_delay, sizeof(tbl_->mg_delay));
+    r.read_bytes(tbl_->mg_int_p, sizeof(tbl_->mg_int_p));
+    r.read_bytes(tbl_->mg_int_f, sizeof(tbl_->mg_int_f));
+    r.read_bytes(tbl_->pitch_s, sizeof(tbl_->pitch_s));
+    r.read_bytes(tbl_->pitch_f, sizeof(tbl_->pitch_f));
+    r.read_bytes(tbl_->pan_reg, sizeof(tbl_->pan_reg));
+    r.read_bytes(tbl_->pan_101, sizeof(tbl_->pan_101));
+    r.read_bytes(tbl_->delay_start, sizeof(tbl_->delay_start));
+    r.read_bytes(tbl_->scale_pure, sizeof(tbl_->scale_pure));
+
+    auto &fx = tbl_->fx_tables;
+    for (int t = 0; t < 6; ++t) {
+        auto &rv = fx.rev[t];
+        r.read_bytes(rv.g, sizeof(rv.g));
+        r.read_bytes(rv.comb_out, sizeof(rv.comb_out));
+        r.read_bytes(rv.ap_d, sizeof(rv.ap_d));
+        r.read_bytes(rv.comb_d, sizeof(rv.comb_d));
+        r.read_bytes(rv.tap_l, sizeof(rv.tap_l));
+        r.read_bytes(rv.tap_r, sizeof(rv.tap_r));
+        rv.g_in = r.f32();
+        r.read_bytes(rv.fb, sizeof(rv.fb));
+        r.read_bytes(rv.damp, sizeof(rv.damp));
+        rv.base_ap  = r.i16();
+        rv.base_erl = r.i16();
+        rv.base_err = r.i16();
+        rv.base_erc = r.i16();
+        r.read_bytes(rv.er_scale, sizeof(rv.er_scale));
+    }
+
+    r.read_bytes(fx.dly_a, sizeof(fx.dly_a));
+    r.read_bytes(fx.dly_b, sizeof(fx.dly_b));
+    r.read_bytes(fx.wt, sizeof(fx.wt));
+    r.read_bytes(fx.wt2, sizeof(fx.wt2));
+    r.read_bytes(fx.lfo_inc, sizeof(fx.lfo_inc));
+
+    for (int t = 0; t < 3; ++t) {
+        r.read_bytes(fx.er[t].g, sizeof(fx.er[t].g));
+        r.read_bytes(fx.er[t].tg, sizeof(fx.er[t].tg));
+    }
+    r.read_bytes(fx.er_T, sizeof(fx.er_T));
+    r.read_bytes(fx.er_A, sizeof(fx.er_A));
+    fx.trem_k = r.f32();
+    fx.exc_k  = r.f32();
+
+    auto &ro = fx.rot;
+    ro.c20 = r.f32(); ro.c24 = r.f32(); ro.c28 = r.f32(); ro.c2c = r.f32();
+    ro.c30 = r.f32(); ro.c38 = r.f32(); ro.c40 = r.f32(); ro.c44 = r.f32();
+    ro.h_fb_tap = r.i16(); ro.h_w = r.i16(); ro.h_fix = r.i16();
+    ro.h_base = r.i16(); ro.d_w = r.i16(); ro.d_base = r.i16();
+    r.read_bytes(ro.micL, sizeof(ro.micL));
+    r.read_bytes(ro.micR, sizeof(ro.micR));
+    ro.g120 = r.f32(); ro.g124 = r.f32(); ro.g130 = r.f32(); ro.g134 = r.f32();
+    r.read_bytes(ro.accel, sizeof(ro.accel));
+    r.read_bytes(ro.slow, sizeof(ro.slow));
+    r.read_bytes(ro.fast, sizeof(ro.fast));
+    r.read_bytes(ro.depth_k, sizeof(ro.depth_k));
+
+    auto &sy = fx.sym;
+    r.read_bytes(sy.mix2, sizeof(sy.mix2));
+    r.read_bytes(sy.baseL, sizeof(sy.baseL));
+    r.read_bytes(sy.baseR, sizeof(sy.baseR));
+    r.read_bytes(sy.inc, sizeof(sy.inc));
+    r.read_bytes(sy.off, sizeof(sy.off));
+
+    for (int t = 0; t < 2; ++t) {
+        auto &cr = fx.crev[t];
+        r.read_bytes(cr.g, sizeof(cr.g));
+        r.read_bytes(cr.ger, sizeof(cr.ger));
+        r.read_bytes(cr.cout, sizeof(cr.cout));
+        r.read_bytes(cr.ap_d, sizeof(cr.ap_d));
+        r.read_bytes(cr.comb_d, sizeof(cr.comb_d));
+        r.read_bytes(cr.comb_tap, sizeof(cr.comb_tap));
+        r.read_bytes(cr.eq, sizeof(cr.eq));
+        cr.g_in = r.f32();
+        r.read_bytes(cr.fb, sizeof(cr.fb));
+        r.read_bytes(cr.damp, sizeof(cr.damp));
+        cr.base_ap = r.i16();
+        cr.base_b  = r.i16();
+        cr.base_c  = r.i16();
+    }
+
+    r.read_bytes(fx.cer.g, sizeof(fx.cer.g));
+    r.read_bytes(fx.cer.tg, sizeof(fx.cer.tg));
+    r.read_bytes(fx.cer.T, sizeof(fx.cer.T));
+    r.read_bytes(fx.cer.A, sizeof(fx.cer.A));
+    fx.cer.g_in = r.f32();
+
+    r.read_bytes(fx.eq_k, sizeof(fx.eq_k));
+    r.read_bytes(fx.eq_gain, sizeof(fx.eq_gain));
+
+    for (int i = 0; i < 100; ++i) {
+        auto &m = tbl_->multisounds[i];
+        m.first = r.u16();
+        m.count = r.u8();
+        m.dwgs  = r.u8();
+        r.read_bytes(m.name, 11);
+        m.name[10] = '\0';
+    }
+
+    const uint16_t num_splits = r.u16();
+    if (!r.ok || num_splits > 512u) {
+        LOG_ERR("Invalid split count in m1_tables: %u", num_splits);
+        shared_multi_heap_free(raw);
+        return false;
+    }
+    for (uint16_t i = 0; i < num_splits; ++i) {
+        auto &sp = tbl_->splits[i];
+        sp.start   = r.u32();
+        sp.loop    = r.u32();
+        sp.end     = r.u32();
+        sp.tune128 = r.i16();
+        sp.top     = r.u8();
+        sp.pan     = r.u8();
+        sp.root    = r.u8();
+        sp.flags   = r.u8();
+        sp.tune    = r.i8();
+        sp.level   = r.i8();
+        sp.cutoff  = r.i8();
+        sp.decay   = r.i8();
+    }
+
+    const uint16_t num_drums = r.u16();
+    if (!r.ok || num_drums > 44u) {
+        LOG_ERR("Invalid drum count in m1_tables: %u", num_drums);
+        shared_multi_heap_free(raw);
+        return false;
+    }
+    for (uint16_t i = 0; i <= num_drums; ++i) {
+        auto &dr = tbl_->drums[i];
+        dr.start   = r.u32();
+        dr.loop    = r.u32();
+        dr.end     = r.u32();
+        dr.tune128 = r.i16();
+        dr.flags   = r.u8();
+    }
+
+    r.read_bytes(tbl_->programs, sizeof(tbl_->programs));
+    r.read_bytes(tbl_->combis, sizeof(tbl_->combis));
+    r.read_bytes(tbl_->kits, sizeof(tbl_->kits));
+    r.read_bytes(tbl_->global, sizeof(tbl_->global));
+
+    shared_multi_heap_free(raw);
+
+    if (!r.ok || r.pos != payload_len) {
+        LOG_ERR("m1_tables unpack size mismatch (pos=%u, expected=%u)",
+                static_cast<unsigned>(r.pos), payload_len);
+        return false;
+    }
+
+    LOG_INF("Loaded real Korg M1 tables from Flash 'm1_tables' (%u splits, %u drums, 100 progs, first='%.10s')",
+            num_splits, num_drums, reinterpret_cast<const char *>(tbl_->programs));
     return true;
 }
 

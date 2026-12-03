@@ -441,6 +441,9 @@ void usb_midi_ui_thread(void *p1, void *p2, void *p3)
     ARG_UNUSED(p3);
 
     s_minilab_ui.init(&s_usb_midi, &s_midi_queue);
+    if constexpr (CONFIG_ZEPHYR_M1_STAGE == 3) {
+        s_minilab_ui.set_program_bank(s_rom_loader.program_bank());
+    }
     s_usb_midi.init(on_midi_msg, on_midi_sysex, on_midi_conn, nullptr);
 
     LOG_INF("Core 0 USB Host MIDI & MiniLab 3 UI thread active");
@@ -469,8 +472,9 @@ int main(void)
         s_m1_engine.init(s_rom_loader.tables(), s_fx_delay_ram);
         s_m1_engine.setVoiceLimit(CONFIG_ZEPHYR_M1_MAX_VOICES);
         load_program_into_edit_buf(0);
-        LOG_INF("Korg M1 engine initialized (%s PCM)",
-                s_rom_loader.has_flash_rom() ? "4MB Flash->PSRAM" : "Built-in DWGS fallback");
+        LOG_INF("Korg M1 engine initialized (%s PCM, %s Tables)",
+                s_rom_loader.has_flash_rom() ? "4MB Flash->PSRAM" : "Built-in DWGS fallback",
+                s_rom_loader.has_flash_tables() ? "Real Flash Rev19" : "Built-in approx");
     }
 
     // Launch Hard-RT Audio DSP thread pinned to CPU 1
