@@ -111,7 +111,7 @@ void MiniLab3Ui::on_connected()
         snprintf(prog_name_, sizeof(prog_name_), "%02u %.10s",
                  static_cast<unsigned>(prog_index_), nm);
     }
-    request_screen_text("KORG M1 ZEPHYR", prog_name_);
+    request_screen_scroll("KORG M1 ZEPHYR", prog_name_, prog_index_, 100);
     // Force immediate splash flush on connect
     last_screen_ms_ = 0;
 }
@@ -248,17 +248,13 @@ void MiniLab3Ui::flush_screen()
 
         switch (screen_style_) {
         case ScreenStyle::TwoLineText:
-            // Official MiniLab 3 Two-Line Screen: 1F 02 01 00
-            buf[idx++] = 0x1F;
-            buf[idx++] = 0x02;
-            buf[idx++] = 0x01;
-            buf[idx++] = 0x00;
+            // Plain 2-line text (page_type 1 in Arturia script; avoids black-screen 1F 02)
             break;
 
         case ScreenStyle::KnobProgress:
         case ScreenStyle::FaderProgress:
         case ScreenStyle::PadProgress: {
-            // Info display: 1F <CC> 01 <VV> 00 00
+            // Info display: 1F <CC> 01 <VV> 00 00 (verified working on MiniLab 3 hardware)
             const uint8_t cc = (screen_style_ == ScreenStyle::KnobProgress) ? 0x03 :
                                (screen_style_ == ScreenStyle::FaderProgress) ? 0x04 : 0x05;
             buf[idx++] = 0x1F;
@@ -270,13 +266,20 @@ void MiniLab3Ui::flush_screen()
             break;
         }
 
-        case ScreenStyle::ScrollList:
-            // Two-Line Screen for reliable display across both Arturia & DAW modes
+        case ScreenStyle::ScrollList: {
+            // Use verified KnobProgress (1F 03 01 <pos> 00 00) so Program browsing
+            // displays the real M1 patch name clearly instead of black screen
+            const uint8_t pos_127 = (screen_len_ > 1)
+                ? static_cast<uint8_t>((static_cast<uint16_t>(screen_val_) * 127u) / (screen_len_ - 1u))
+                : 0u;
             buf[idx++] = 0x1F;
-            buf[idx++] = 0x02;
+            buf[idx++] = 0x03;
             buf[idx++] = 0x01;
+            buf[idx++] = pos_127 & 0x7F;
+            buf[idx++] = 0x00;
             buf[idx++] = 0x00;
             break;
+        }
         }
 
         // Line 1: 01 <ASCII...> 00
@@ -484,13 +487,21 @@ void MiniLab3Ui::handle_encoder(int enc_idx, int8_t delta)
         val = clamp_i16(static_cast<int16_t>(val + delta), 0, 99);
 
         if (pid == M1QuickParam::ProgramSelect) {
+            prog_index_ = static_cast<uint8_t>(val);
             SynthEvent ev{};
             ev.type  = EventType::ProgramChange;
-            ev.data1 = static_cast<uint8_t>(val);
+            ev.data1 = prog_index_;
             push_event(ev);
-            char sub[24];
-            snprintf(sub, sizeof(sub), "Program %02d", static_cast<int>(val));
-            request_screen_scroll("M1 PROGRAM", sub, static_cast<uint8_t>(val), 100);
+            if (prog_bank_ != nullptr) {
+                char nm[11]{};
+                memcpy(nm, prog_bank_ + (static_cast<size_t>(prog_index_ % 100) * 143u), 10);
+                snprintf(prog_name_, sizeof(prog_name_), "%02u %.10s",
+                         static_cast<unsigned>(prog_index_), nm);
+            } else {
+                snprintf(prog_name_, sizeof(prog_name_), "Program %02u",
+                         static_cast<unsigned>(prog_index_));
+            }
+            request_screen_scroll("KORG M1 PROG", prog_name_, prog_index_, 100);
         } else {
             SynthEvent ev{};
             ev.type  = EventType::ParamDelta;
