@@ -35,7 +35,7 @@ jobs:
           west update --narrow -o=--depth=1 hal_espressif picolibc mbedtls
           pip install -r zephyr/scripts/requirements-base.txt
           west zephyr-export
-          west sdk install -t xtensa-espressif_esp32s3_zephyr-elf
+          west sdk install -t xtensa-espressif_esp32s3_zephyr-elf --personal-access-token ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build zephyr_m1 Firmware (ESP32-S3-N16R8)
         run: |
