@@ -295,6 +295,7 @@ void audio_dsp_thread(void *p1, void *p2, void *p3)
     while (true) {
         // 1. Drain all queued MIDI & MiniLab 3 UI events from lock-free SPSC ringbuf
         zm1::SynthEvent ev{};
+        bool fx_dirty = false;
         while (s_midi_queue.pop(ev)) {
             if constexpr (CONFIG_ZEPHYR_M1_STAGE == 3) {
                 switch (ev.type) {
@@ -323,6 +324,14 @@ void audio_dsp_thread(void *p1, void *p2, void *p3)
                 case zm1::EventType::ProgramChange:
                     load_program_into_edit_buf(ev.data1);
                     break;
+                case zm1::EventType::ProgByteSet:
+                    if (ev.data1 < m1::kProgLen) {
+                        s_edit_prog[ev.data1] = ev.data2;
+                        if (ev.data1 >= 38 && ev.data1 < 63) {
+                            fx_dirty = true;
+                        }
+                    }
+                    break;
                 case zm1::EventType::ParamDelta:
                 case zm1::EventType::ParamSet:
                     apply_m1_param_edit(ev);
@@ -342,6 +351,11 @@ void audio_dsp_thread(void *p1, void *p2, void *p3)
                 else if (ev.type == zm1::EventType::AllNotesOff) {
                     for (auto &v : s_simple_voices) v.held = false;
                 }
+            }
+        }
+        if constexpr (CONFIG_ZEPHYR_M1_STAGE == 3) {
+            if (fx_dirty) {
+                s_m1_engine.refreshEffects(s_edit_prog + 38);
             }
         }
 
@@ -418,6 +432,7 @@ void on_midi_sysex(const uint8_t *data, size_t len, void *user)
         LOG_INF("Loaded Korg M1 Program via SysEx: %.10s", reinterpret_cast<const char *>(decoded));
         memcpy(s_edit_prog, decoded, m1::kProgLen);
         s_m1_engine.playProgram(s_edit_prog);
+        s_minilab_ui.sync_edit_program(decoded);
         char name[11]{};
         memcpy(name, decoded, 10);
         s_minilab_ui.request_screen_text("SYSEX LOADED", name);
@@ -443,6 +458,7 @@ void usb_midi_ui_thread(void *p1, void *p2, void *p3)
     s_minilab_ui.init(&s_usb_midi, &s_midi_queue);
     if constexpr (CONFIG_ZEPHYR_M1_STAGE == 3) {
         s_minilab_ui.set_program_bank(s_rom_loader.program_bank());
+        s_minilab_ui.set_multisound_table(s_rom_loader.tables().ms);
     }
     s_usb_midi.init(on_midi_msg, on_midi_sysex, on_midi_conn, nullptr);
 

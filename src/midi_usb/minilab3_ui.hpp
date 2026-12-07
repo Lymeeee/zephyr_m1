@@ -10,6 +10,11 @@
 #include <cstdint>
 #include "usb_midi_host.hpp"
 #include "lockfree_ringbuf.hpp"
+#include "m1_param_map.hpp"
+
+namespace m1 {
+struct Multisound;
+}
 
 namespace zm1 {
 
@@ -76,6 +81,10 @@ public:
     static constexpr uint8_t kCcMainClick          = 118;
     static constexpr uint8_t kCcArturiaMainClick   = 115;
     static constexpr uint8_t kCcShift              = 27;
+    static constexpr uint8_t kCcTransportLoop      = 105; // Shift+Pad 5 in DAW mode
+    static constexpr uint8_t kCcTransportStop      = 106; // Shift+Pad 6 in DAW mode
+    static constexpr uint8_t kCcTransportPlay      = 107; // Shift+Pad 7 in DAW mode
+    static constexpr uint8_t kCcTransportRec       = 108; // Shift+Pad 8 in DAW mode
     static constexpr uint8_t kPadNoteBase          = 36; // Pads 1..8 = notes 36..43 on Ch 10 (0x99)
     static constexpr uint8_t kPadChannel           = 9;  // 0-indexed channel 10
 
@@ -100,8 +109,10 @@ public:
     // Periodic tick on Core 0: flushes dirty OLED screen if >= 40 ms elapsed
     void tick(int64_t now_ms);
 
-    // Update current program name shown on OLED
-    void set_program_bank(const uint8_t *prog_bank) noexcept { prog_bank_ = prog_bank; }
+    // Update current program bank / multisound table / live edit shadow buffer
+    void set_program_bank(const uint8_t *prog_bank) noexcept;
+    void set_multisound_table(const m1::Multisound *ms) noexcept { ms_table_ = ms; }
+    void sync_edit_program(const uint8_t *prog143) noexcept;
     void set_program_info(uint8_t prog_idx, const char *prog_name);
 
     // Queue a custom OLED screen update (throttled to >= 40ms)
@@ -121,10 +132,21 @@ private:
     void refresh_pad_leds();
     void flush_screen();
     void handle_encoder(int enc_idx, int8_t delta);
+    void handle_arturia_encoder(int enc_idx, uint8_t cc_val);
     void handle_fader(int fader_idx, uint8_t val);
     void handle_main_encoder(int8_t delta);
     void handle_main_click();
-    void handle_pad_press(int pad_idx);
+    void handle_shift_pad(int pad_idx);
+    void handle_edit_pad(int pad_idx);
+    void show_current_page_banner();
+    void cycle_osc_focus();
+    void load_edit_prog_from_bank(uint8_t prog_idx);
+    void write_prog_byte(uint8_t offset, uint8_t value);
+    int16_t read_param_value(const M1ParamDesc &desc) const noexcept;
+    void write_param_value(const M1ParamDesc &desc, int16_t val);
+    void format_and_show_param(const M1ParamDesc &desc, int16_t val);
+    void apply_param_delta(const M1ParamDesc &desc, int8_t delta);
+    void apply_param_abs(const M1ParamDesc &desc, uint8_t cc_0_127);
     void push_event(const SynthEvent &ev);
 
     static int8_t decode_relative_cc(uint8_t cc_val) noexcept;
@@ -132,12 +154,17 @@ private:
     UsbMidiHost *host_ = nullptr;
     LockFreeSpscRingBuf<SynthEvent, 256> *queue_ = nullptr;
     const uint8_t *prog_bank_ = nullptr;
+    const m1::Multisound *ms_table_ = nullptr;
 
-    UiLayer layer_      = UiLayer::Performance;
-    bool    shift_held_ = false;
-    uint8_t prog_index_ = 0;
-    uint8_t save_slot_  = 0;
-    char    prog_name_[16] = "00 Universe";
+    UiLayer  layer_           = UiLayer::Performance;
+    UiLayer  last_edit_layer_ = UiLayer::EditOsc;
+    OscFocus osc_focus_       = OscFocus::Both;
+    uint8_t  sub_page_[8]{};
+    bool     shift_held_      = false;
+    uint8_t  prog_index_      = 0;
+    uint8_t  save_slot_       = 0;
+    char     prog_name_[16]   = "00 Universe";
+    uint8_t  edit_prog_[143]{};
 
     // Cached local UI values (0..99) for smooth relative encoder increments & OLED bars
     int16_t param_val_[static_cast<size_t>(M1QuickParam::Count)]{};

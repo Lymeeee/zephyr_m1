@@ -25,6 +25,7 @@ enum class EventType : uint8_t {
     // High-level M1 parameter edit from MiniLab 3 Performance / Edit layers
     ParamDelta,
     ParamSet,
+    ProgByteSet, // data1 = byte offset (0..142), data2 = byte value (0..255)
     FxRefresh,
     SaveUserPatch,
 };
